@@ -2243,8 +2243,79 @@ function makeChoice(multiple){
 const hints=['Chọn từ phù hợp nhất cho mỗi chỗ trống trong đoạn văn dưới đây.','Kéo từ vào chỗ trống hoặc nhấn một từ rồi chọn vị trí. Nhấn ô đã điền để trả từ.','Sắp xếp các đoạn theo thứ tự ban đầu bằng mũi tên.','Dựa vào bài đọc, chọn từ còn thiếu trong câu.','Dựa vào bài đọc, chọn tất cả từ còn thiếu trong câu.','Nghe và gõ các từ còn thiếu vào chỗ trống.','Nghe và viết lại chính xác câu tiếng Anh.','Chọn các từ khác với nội dung bạn nghe được.','Nghe và chọn từ cuối cùng còn thiếu.','Nghe và chọn từ còn thiếu trong câu.','Nghe và chọn tất cả từ còn thiếu trong câu.','Chọn câu mô tả đúng chủ đề của bài nghe.','Tóm tắt bài nghe bằng tiếng Anh trong 50–70 từ.','Đọc to đoạn văn sau và nghe lại bản ghi.','Nghe và lặp lại nguyên câu.','Mô tả biểu đồ bằng tiếng Anh, chú ý các giá trị nổi bật.','Nghe và kể lại nội dung bằng lời của bạn.','Nghe câu hỏi và trả lời bằng một hoặc vài từ.','Nghe ba ý kiến và tóm tắt cuộc thảo luận.','Đáp lại tình huống sau bằng tiếng Anh.','Tóm tắt bài đọc bằng một câu tiếng Anh từ 5–75 từ.','Viết bài luận tiếng Anh khoảng 200–300 từ.']
 const source=()=>'<div class="source">'+icon('file')+esc(doc[0])+'</div>'
 const article=()=>'<div class="article" lang="en">'+esc(doc[1])+'</div>'
-const listen=()=>'<div class="actions"><button class="choice" onclick="speak(audioText)">'+icon('sound')+'Nghe bài</button><button onclick="silence()">Dừng</button><button onclick="voiceSettings()">Giọng đọc</button></div>'
+const listen=()=>'<div class="actions"><button class="choice" onclick="speak(audioText);if(mode===6)$(\'response\').focus()">'+icon('sound')+'Nghe bài</button><button onclick="silence()">Dừng</button><button onclick="voiceSettings()">Giọng đọc</button></div>'
 const typebox=()=>'<textarea id="response" rows="'+(mode===6?3:8)+'" placeholder="Nhập câu trả lời…" oninput="progress()"></textarea>'
+const extraDictations = [
+  'Please return the library books before the end of the week.',
+  'Students can collect their tickets from the main office.',
+  'The afternoon lecture has moved to a smaller room.',
+  'Before you submit the report, check the figures in the final table.',
+  'The museum opens an hour later on Sundays.',
+  'How often does the shuttle stop outside the station?',
+  'Some birds travel thousands of miles to reach warmer climates.',
+  'Researchers recorded the temperature every fifteen minutes.',
+  'A small change in pressure can affect the results.',
+  'The volunteers planted native trees along the river.',
+  'Heavy rain delayed the start of the outdoor concert.',
+  'The bakery sells its remaining bread at a discount after five.',
+  'Our team will test the new design on Friday morning.',
+  'Could you send me the revised schedule before lunch?',
+  'The survey included people who work from home.',
+  'A clear example can make a difficult idea easier to explain.',
+  'Although the sample was small, the findings raised an interesting question.',
+  'Passengers should keep their tickets until the end of the journey.',
+  'The first draft needs a stronger conclusion.',
+  'Remember to bring a pencil and a bottle of water.'
+]
+let dictationDeck
+function pickDictation(){
+  const mixed=db.dictationSource==='mixed'
+  const key=mixed?'mixed':doc[1]
+  if(dictationDeck?.key!==key) dictationDeck={key,remaining:[]}
+  if(dictationDeck.round===round) return dictationDeck.current
+  if(!dictationDeck.remaining.length){
+    const pool=mixed?extraDictations:sents
+    const bag=dictationDeck.remaining=shuffle([...new Set(pool)])
+    if(bag.length>1 && bag.at(-1)===dictationDeck.current)
+      [bag[0],bag[bag.length-1]]=[bag.at(-1),bag[0]]
+  }
+  dictationDeck.round=round
+  return dictationDeck.current=dictationDeck.remaining.pop()
+}
+function dictationControls(){
+  return '<label>Nguồn câu nghe <select onchange="db.dictationSource=this.value;save();round=0;go(0)"><option value="article">Câu trong phần đang học</option><option value="mixed" '+(db.dictationSource==='mixed'?'selected':'')+'>20 câu nhiều chủ đề</option></select></label><p class="hint"><kbd>1</kbd> Nghe bài · <kbd>2</kbd> Làm lại câu này · <kbd>Enter</kbd> Chấm bài / qua câu tiếp</p>'
+}
+document.addEventListener('keydown',event=>{
+  if(page!==0 || mode!==6 || $('modal').open || event.isComposing || event.keyCode===229 ||
+     event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+     !['1','2','Enter'].includes(event.key)) return
+  const field=event.target
+  if(field.closest('select,input,[contenteditable=true]') || field.isContentEditable ||
+     (event.key==='Enter' && field.closest('button,a,summary'))) return
+  event.preventDefault()
+  if(event.repeat) return
+  if(event.key==='1') speak(audioText)
+  else if(event.key==='2') go(0)
+  else if(done) nextRound()
+  else check()
+  $('response')?.focus()
+})
+function dictationScore(submitted,expected){
+  const words=text=>(text.toLowerCase().replaceAll('’',"'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu)||[])
+  const reference=words(expected), answer=words(submitted)
+  // Longest common subsequence counts repeated words once per matching position.
+  const counts=new Array(reference.length+1).fill(0)
+  for(const word of answer){
+    let diagonal=0
+    for(let i=1;i<=reference.length;i++){
+      const previous=counts[i]
+      counts[i]=word===reference[i-1]?diagonal+1:Math.max(previous,counts[i-1])
+      diagonal=previous
+    }
+  }
+  const correct=counts.at(-1)
+  return {correct,total:reference.length,unmatched:answer.length-correct}
+}
 function practice(){
 started=Date.now();seconds=0;done=false;chosen='';selected=[];target=sents[round%sents.length];audioText=doc[1]
 let m=mode,body='',title=titles[m].split(' (')
@@ -2268,8 +2339,8 @@ choices=shuffle([...solution,...themes.filter(x=>!solution.includes(x)).map(x=>'
 }
 body+='<div id="opts"></div>'}
 else if(m===6||m===12||m>=20){
-if(m===6)audioText=target
-body=(m<13?listen():source()+article())+(m===21?'<div class="box">Should governments fund more research on the topic of this passage? Discuss both views and give your opinion with examples.</div>':'')+typebox()}
+if(m===6)audioText=target=pickDictation()
+body=(m===6?dictationControls():'')+(m<13?listen():source()+article())+(m===21?'<div class="box">Should governments fund more research on the topic of this passage? Discuss both views and give your opinion with examples.</div>':'')+typebox()}
 else{
 if(m===13)body=source()+article()
 if(m===14)audioText=target
@@ -2282,7 +2353,8 @@ if(![13,15].includes(m))body+=listen()
 body+='<div class="actions"><button class="choice" id="record" onclick="recordVoice()">'+icon('mic')+'Ghi âm</button><audio id="play" controls hidden></audio></div><small id="recordHint">Bạn có thể tự luyện nói mà không ghi âm.</small>'}
 $('panel').innerHTML='<div class="top"><div class="row"><h2>'+title[0]+'</h2>'+(title[1]?'<span class="pill">'+title[1].slice(0,-1)+'</span>':'')+'</div><div class="row time">'+icon('clock',17)+'<span id="timer">00:00</span><button class="square" title="Làm lại" onclick="go(0)">'+icon('refresh',17)+'</button></div></div><p class="hint">'+hints[m]+'</p>'+(inLesson()?lessonBar():'')+body+'<div id="feedback" aria-live="polite"></div><div class="bottom"><div class="row" id="progress"></div><div class="row" id="buttons"><button onclick="nextRound()">'+(mixing?'Bài tiếp':inLesson()&&activeLesson.parts.length>1&&![6,8,14,17].includes(m)?'Phần tiếp':'Đổi đề')+'</button><button class="primary" onclick="check()">'+icon('check')+(m>=12?'Hoàn thành':'Kiểm tra')+'</button></div></div>'
 if([0,1,3,4,5,9,10].includes(m))save()
-draw();progress()}
+draw();progress()
+if(m===6) $('response').focus({preventScroll:true})}
 function $text(html){let el=document.createElement('div');el.innerHTML=html;return el.textContent}
 function nextRound(){
 if(mixing)return mixedPractice()
@@ -2325,7 +2397,12 @@ if(inLesson())msg=answers.map((w,i)=>words[blanks[i]].entry?.vi?'<p><b>'+esc(wor
 if(wrong.length)msg+='<button class="white" onclick="saveWrong(this)">Lưu từ sai ('+wrong.length+')</button>'}
 else if(m===2){result=order.filter((x,i)=>x===i).length+'/'+order.length+' đúng vị trí';msg='Số trong ngoặc là thứ tự gốc.'}
 else if(m===7){let hits=selected.filter(i=>blanks.includes(i)).length;result=hits+'/'+blanks.length+' đúng · '+(selected.length-hits)+' chọn nhầm'}
-else if(m===6){let norm=t=>tokens(t).map(x=>x[0].toLowerCase()).join(' ');result=norm(r)===norm(target)?'Chính xác':'Cần ôn lại';msg=esc(target)}
+else if(m===6){
+  const {correct,total,unmatched}=dictationScore(r,target)
+  result=correct+'/'+total+' từ đúng thứ tự'
+  msg='<p>Đáp án: <span lang="en">'+esc(target)+'</span></p>'+
+    (unmatched?'<p>Số từ bạn gõ không khớp: '+unmatched+'</p>':'')
+}
 else if(m<12)result=solution.length===selected.length&&selected.every(i=>solution.includes(choices[i]))?'Chính xác':'Cần ôn lại'
 else if([14,17].includes(m))msg='Đáp án tham khảo · '+esc(target)
 else if([12,20,21].includes(m)){let n=tokens(r).length,[min,max]=m===12?[50,70]:m===20?[5,75]:[200,300];result=n+' từ · '+(n>=min&&n<=max?'Đủ độ dài':'Cần chỉnh độ dài');msg='Tự kiểm tra ý chính, ngữ pháp và chính tả.'+(m===20?' Hãy đảm bảo chỉ viết một câu.':'')}
@@ -3633,7 +3710,8 @@ function showTerm(){
     '</div><div class="top"><button class="white" onclick="toggleSaved(cardIndex,this)">'+(Object.hasOwn(db.saved,e.key)?'Bỏ lưu':'Lưu')+'</button><button class="primary" onclick="cardIndex=(cardIndex+1)%deck.length;showTerm()">'+(cardIndex===deck.length-1?'Học lại':'Tiếp theo')+'</button></div>'
 }
 function showShortcuts(){
-  popup('Phím tắt', `<p>Trong bài Gõ từ, đặt con trỏ vào ô trả lời.</p>
+  popup('Phím tắt', `<h3>Write from Dictation</h3><p><kbd>1</kbd> Nghe câu · <kbd>2</kbd> Làm lại câu hiện tại · <kbd>Enter</kbd> Chấm bài, nhấn lần nữa để qua câu.</p>
+    <h3>Gõ từ</h3><p>Đặt con trỏ vào ô trả lời.</p>
     <p><kbd>2</kbd> Gợi ý thêm một chữ cái</p>
     <p><kbd>4</kbd> Để từ này lại cuối lượt</p>
     <p><kbd>Enter</kbd> Kiểm tra câu trả lời. Khi đã có đáp án, nhấn lần nữa để tiếp tục.</p>
