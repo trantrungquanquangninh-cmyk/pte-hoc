@@ -2347,7 +2347,15 @@ function saveWrong(b){
   b.disabled=true;b.textContent='Đã lưu'
 }
 
-function silence(){voiceVersion++;window.speechSynthesis?.cancel()}
+let voiceWorker, voiceContext, voiceSource, neuralSession, voiceTimeout
+function silence(){
+  voiceVersion++
+  neuralSession = null
+  clearTimeout(voiceTimeout)
+  if (voiceSource) { voiceSource.onended=null; voiceSource.stop(); voiceSource=null }
+  window.speechSynthesis?.cancel()
+  if ($('voiceStatus')) $('voiceStatus').textContent=''
+}
 function stop(){silence();if(rec?.state==='recording')rec.stop()}
 const readingRates = [0.65, 0.8, 0.9, 1]
 function readingRate(){
@@ -2364,33 +2372,44 @@ function refreshVoices(){
   if (!select) return
   const voices = englishVoices()
   select.replaceChildren(new Option('Tự động' + (voices.length ? ' · '+voices[0].name : ''), ''))
+  select.add(new Option('Heart · Mỹ (Kokoro)', 'kokoro:af_heart'))
+  select.add(new Option('Emma · Anh (Kokoro)', 'kokoro:bf_emma'))
   for (const v of voices) select.add(new Option(v.name+' ('+v.lang+')', v.voiceURI))
-  select.value = voices.some(v => v.voiceURI === db.readingVoice) ? db.readingVoice : ''
+  select.value = [...select.options].some(o => o.value === db.readingVoice) ? db.readingVoice : ''
 }
 window.speechSynthesis?.addEventListener('voiceschanged', refreshVoices)
 englishVoices()
 function voiceSettings(){
   silence()
   popup('Giọng đọc', `<label>Giọng tiếng Anh<select id="readingVoice"></select></label>
+    <small>Heart và Emma tạo giọng trên máy. Lần nghe đầu cần tải mô hình khoảng 92 MB.</small>
     <label>Tốc độ<select id="readingRate"></select></label>
     <button class="primary" onclick="speak('Listen carefully. You can change the voice and speed before you start.')">Nghe thử</button>
-    <button onclick="silence()">Dừng</button>`)
+    <button onclick="silence()">Dừng</button><p id="voiceStatus" role="status"></p>`)
   refreshVoices()
   for (const rate of readingRates) $('readingRate').add(new Option(rate+'×', String(rate)))
   $('readingRate').value = String(readingRate())
   $('readingRate').onchange = e => { silence(); db.readingRate = Number(e.target.value); save() }
   $('readingVoice').onchange = e => { silence(); db.readingVoice = e.target.value; save() }
 }
+function speechChunks(text){
+  return [text].flat().flatMap(line =>
+    line.split(/(?<=[.!?])\s+(?=[A-Z"“])/u).flatMap(sentence =>
+      sentence.trim().match(/.{1,180}(?:\s+|$)|\S+/gs) || []))
+}
 function speak(text){
   silence()
+  const queue=speechChunks(text)
+  if (!queue.length) return
+  if (db.readingVoice?.startsWith('kokoro:')) return speakNeural(queue)
+  speakNative(queue)
+}
+function speakNative(queue){
   const synth = window.speechSynthesis
   if (!synth) return toast('Trình duyệt không hỗ trợ đọc văn bản.')
   const version = voiceVersion
   const voices = englishVoices()
   const voice = voices.find(v => v.voiceURI === db.readingVoice) || voices[0]
-  const queue = [text].flat().flatMap(line =>
-    line.split(/(?<=[.!?])\s+(?=[A-Z"“])/u).flatMap(sentence =>
-      sentence.trim().match(/.{1,180}(?:\s+|$)|\S+/gs) || []))
   let index = 0
   function play(){
     if (version !== voiceVersion || index >= queue.length) return
@@ -2405,6 +2424,97 @@ function speak(text){
     synth.speak(utterance)
   }
   play()
+}
+// Runs inside a module worker so generating audio does not block the exercises.
+async function neuralWorkerMain(){
+  let model, latest
+  self.onmessage=async ({data})=>{
+    latest=data
+    try {
+      model ??= import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js')
+        .then(({KokoroTTS})=>KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{
+          device:'wasm', dtype:'q8',
+          progress_callback:p=>{
+            if (p.status==='progress' && p.total>10000000)
+              self.postMessage({version:latest.version, percent:Math.floor(p.progress)})
+          }
+        }))
+      const tts=await model
+      if (data!==latest) return
+      const result=await tts.generate(data.text,{voice:data.voice,speed:data.rate})
+      if (data===latest) self.postMessage({version:data.version,samples:result.audio,rate:result.sampling_rate},[result.audio.buffer])
+    } catch {
+      self.postMessage({version:data.version,failed:true})
+    }
+  }
+}
+function neuralStatus(message){
+  const field=$('voiceStatus')
+  if (field && $('modal').open) field.textContent=message
+  else toast(message)
+}
+function fallbackVoice(){
+  const session=neuralSession
+  if (!session) return
+  voiceWorker?.terminate()
+  voiceWorker=null
+  const remaining=session.queue.slice(session.played)
+  silence()
+  neuralStatus('Giọng Kokoro chưa sẵn sàng. Đang dùng giọng của thiết bị.')
+  speakNative(remaining)
+}
+function requestNeuralChunk(session){
+  if (session.requested===session.queue.length) return
+  clearTimeout(voiceTimeout)
+  voiceTimeout=setTimeout(fallbackVoice,180000)
+  voiceWorker.postMessage({version:voiceVersion, text:session.queue[session.requested++],
+    voice:db.readingVoice.slice(7), rate:readingRate()})
+}
+function playNeuralChunk(session){
+  if (session!==neuralSession || voiceSource || !session.buffer) return
+  voiceSource=voiceContext.createBufferSource()
+  voiceSource.buffer=session.buffer
+  session.buffer=null
+  voiceSource.connect(voiceContext.destination)
+  voiceSource.onended=()=>{
+    if (session!==neuralSession) return
+    voiceSource=null
+    session.played++
+    if (session.played===session.queue.length) neuralSession=null
+    else playNeuralChunk(session)
+  }
+  voiceSource.start()
+  requestNeuralChunk(session)
+}
+async function speakNeural(queue){
+  const session=neuralSession={queue,requested:0,played:0,buffer:null}
+  neuralStatus('Đang chuẩn bị giọng Kokoro…')
+  try {
+    voiceContext ??= new AudioContext()
+    await voiceContext.resume()
+    if (session!==neuralSession) return
+    if (!voiceWorker){
+      const url=URL.createObjectURL(new Blob(['('+neuralWorkerMain.toString()+')()'],{type:'text/javascript'}))
+      try {voiceWorker=new Worker(url,{type:'module'})} finally {URL.revokeObjectURL(url)}
+      voiceWorker.onerror=fallbackVoice
+      voiceWorker.onmessage=({data})=>{
+        const current=neuralSession
+        if (!current || data.version!==voiceVersion) return
+        if (data.failed) return fallbackVoice()
+        if ('percent' in data) {
+          if (current.percent!==data.percent) neuralStatus('Đang tải giọng Kokoro · '+data.percent+'%')
+          current.percent=data.percent
+          return
+        }
+        clearTimeout(voiceTimeout)
+        current.buffer=voiceContext.createBuffer(1,data.samples.length,data.rate)
+        current.buffer.copyToChannel(data.samples,0)
+        if ($('voiceStatus')) $('voiceStatus').textContent=''
+        playNeuralChunk(current)
+      }
+    }
+    requestNeuralChunk(session)
+  } catch {if (session===neuralSession) fallbackVoice()}
 }
 async function recordVoice(){
 if(rec?.state==='recording'){rec.stop();return}
