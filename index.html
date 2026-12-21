@@ -2182,7 +2182,7 @@ while(days.has(d.toDateString())){n++;d.setDate(d.getDate()-1)}
 $('streak').innerHTML='<svg width="20" height="23" viewBox="0 0 20 24"><path fill="#ff8132" d="M10 0Q22 11 18 18A9 9 0 0 1 2 11L5 6Q5 11 8 10Q12 6 10 0"/><path fill="#ffd66b" d="M10 11Q19 21 10 22Q3 21 10 11"/></svg>'+n+' ngày'
 $('avatar').textContent=db.name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()}
 function popup(title,body){$('modal').innerHTML='<div class="top"><h2>'+title+'</h2><button aria-label="Đóng" onclick="this.closest(\'dialog\').close()">'+icon('close')+'</button></div>'+body;$('modal').showModal()}
-function settings(){popup('Hồ sơ học tập','<p class="hint">Tiến độ và bài đọc được lưu trong trình duyệt này.</p><label>Tên của bạn<input id="username" maxlength="60" value="'+esc(db.name)+'"></label><button class="primary" onclick="db.name=$(\'username\').value.trim()||db.name;save();$(\'modal\').close()">Lưu</button>')}
+function settings(){popup('Hồ sơ học tập','<p class="hint">Tiến độ và bài đọc được lưu trong trình duyệt này.</p><button class="white" onclick="voiceSettings()">Giọng đọc</button><label>Tên của bạn<input id="username" maxlength="60" value="'+esc(db.name)+'"></label><button class="primary" onclick="db.name=$(\'username\').value.trim()||db.name;save();$(\'modal\').close()">Lưu</button>')}
 const common=/^(these|those|their|because|through|between|should|would|about|which|while|there|where|people|other|before|after|could|during|being|every|always|often|without|another|together|however|important|something|the|and|with|from|this|that|have|they|were|will|into|when|than|been|also|more|some|only|your|what|them|over|very|such|many|must|does|each|both|some|much|just|most|make|well|like)$/
 // Words worth testing: not function words and not names that only appear capitalised.
 let lowerText,lowerWords
@@ -2243,7 +2243,7 @@ function makeChoice(multiple){
 const hints=['Chọn từ phù hợp nhất cho mỗi chỗ trống trong đoạn văn dưới đây.','Kéo từ vào chỗ trống hoặc nhấn một từ rồi chọn vị trí. Nhấn ô đã điền để trả từ.','Sắp xếp các đoạn theo thứ tự ban đầu bằng mũi tên.','Dựa vào bài đọc, chọn từ còn thiếu trong câu.','Dựa vào bài đọc, chọn tất cả từ còn thiếu trong câu.','Nghe và gõ các từ còn thiếu vào chỗ trống.','Nghe và viết lại chính xác câu tiếng Anh.','Chọn các từ khác với nội dung bạn nghe được.','Nghe và chọn từ cuối cùng còn thiếu.','Nghe và chọn từ còn thiếu trong câu.','Nghe và chọn tất cả từ còn thiếu trong câu.','Chọn câu mô tả đúng chủ đề của bài nghe.','Tóm tắt bài nghe bằng tiếng Anh trong 50–70 từ.','Đọc to đoạn văn sau và nghe lại bản ghi.','Nghe và lặp lại nguyên câu.','Mô tả biểu đồ bằng tiếng Anh, chú ý các giá trị nổi bật.','Nghe và kể lại nội dung bằng lời của bạn.','Nghe câu hỏi và trả lời bằng một hoặc vài từ.','Nghe ba ý kiến và tóm tắt cuộc thảo luận.','Đáp lại tình huống sau bằng tiếng Anh.','Tóm tắt bài đọc bằng một câu tiếng Anh từ 5–75 từ.','Viết bài luận tiếng Anh khoảng 200–300 từ.']
 const source=()=>'<div class="source">'+icon('file')+esc(doc[0])+'</div>'
 const article=()=>'<div class="article" lang="en">'+esc(doc[1])+'</div>'
-const listen=()=>'<div class="actions"><button class="choice" onclick="speak(audioText)">'+icon('sound')+'Nghe bài</button><button onclick="silence()">Dừng</button></div>'
+const listen=()=>'<div class="actions"><button class="choice" onclick="speak(audioText)">'+icon('sound')+'Nghe bài</button><button onclick="silence()">Dừng</button><button onclick="voiceSettings()">Giọng đọc</button></div>'
 const typebox=()=>'<textarea id="response" rows="'+(mode===6?3:8)+'" placeholder="Nhập câu trả lời…" oninput="progress()"></textarea>'
 function practice(){
 started=Date.now();seconds=0;done=false;chosen='';selected=[];target=sents[round%sents.length];audioText=doc[1]
@@ -2349,11 +2349,63 @@ function saveWrong(b){
 
 function silence(){voiceVersion++;window.speechSynthesis?.cancel()}
 function stop(){silence();if(rec?.state==='recording')rec.stop()}
-function speak(t){
-silence();if(!window.speechSynthesis)return toast('Trình duyệt không hỗ trợ đọc văn bản.')
-let v=voiceVersion,voices=speechSynthesis.getVoices().filter(x=>x.lang.startsWith('en')),queue=[t].flat().flatMap((s,i)=>(s.match(/.{1,180}(?:\s|$)|\S+/g)||[]).map(x=>[x,i]))
-function play(){if(!queue.length||v!==voiceVersion)return
-let [x,i]=queue.shift(),u=new SpeechSynthesisUtterance(x);u.lang='en-US';if(voices.length)u.voice=voices[i%voices.length];u.rate=.9;u.pitch=1+i*.1;u.onend=play;u.onerror=()=>{if(v===voiceVersion)toast('Không phát được âm thanh. Kiểm tra giọng đọc tiếng Anh.')};speechSynthesis.speak(u)}play()}
+const readingRates = [0.65, 0.8, 0.9, 1]
+function readingRate(){
+  return readingRates.includes(db.readingRate) ? db.readingRate : 0.8
+}
+function englishVoices(){
+  const voices = window.speechSynthesis?.getVoices() || []
+  const score = v => (/natural|neural|enhanced|premium/i.test(v.name) ? 10 : 0) +
+    (/^en[-_]US$/i.test(v.lang) ? 2 : 0) + Number(v.default)
+  return voices.filter(v => /^en([-_]|$)/i.test(v.lang)).sort((a,b) => score(b)-score(a))
+}
+function refreshVoices(){
+  const select = $('readingVoice')
+  if (!select) return
+  const voices = englishVoices()
+  select.replaceChildren(new Option('Tự động' + (voices.length ? ' · '+voices[0].name : ''), ''))
+  for (const v of voices) select.add(new Option(v.name+' ('+v.lang+')', v.voiceURI))
+  select.value = voices.some(v => v.voiceURI === db.readingVoice) ? db.readingVoice : ''
+}
+window.speechSynthesis?.addEventListener('voiceschanged', refreshVoices)
+englishVoices()
+function voiceSettings(){
+  silence()
+  popup('Giọng đọc', `<label>Giọng tiếng Anh<select id="readingVoice"></select></label>
+    <label>Tốc độ<select id="readingRate"></select></label>
+    <button class="primary" onclick="speak('Listen carefully. You can change the voice and speed before you start.')">Nghe thử</button>
+    <button onclick="silence()">Dừng</button>`)
+  refreshVoices()
+  for (const rate of readingRates) $('readingRate').add(new Option(rate+'×', String(rate)))
+  $('readingRate').value = String(readingRate())
+  $('readingRate').onchange = e => { silence(); db.readingRate = Number(e.target.value); save() }
+  $('readingVoice').onchange = e => { silence(); db.readingVoice = e.target.value; save() }
+}
+function speak(text){
+  silence()
+  const synth = window.speechSynthesis
+  if (!synth) return toast('Trình duyệt không hỗ trợ đọc văn bản.')
+  const version = voiceVersion
+  const voices = englishVoices()
+  const voice = voices.find(v => v.voiceURI === db.readingVoice) || voices[0]
+  const queue = [text].flat().flatMap(line =>
+    line.split(/(?<=[.!?])\s+(?=[A-Z"“])/u).flatMap(sentence =>
+      sentence.trim().match(/.{1,180}(?:\s+|$)|\S+/gs) || []))
+  let index = 0
+  function play(){
+    if (version !== voiceVersion || index >= queue.length) return
+    const utterance = new SpeechSynthesisUtterance(queue[index++].trim())
+    if (voice) utterance.voice = voice
+    utterance.lang = voice?.lang || 'en-US'
+    utterance.rate = readingRate()
+    utterance.onend = () => setTimeout(play, 180)
+    utterance.onerror = () => {
+      if (version === voiceVersion) toast('Không phát được âm thanh. Hãy thử giọng tiếng Anh khác.')
+    }
+    synth.speak(utterance)
+  }
+  play()
+}
 async function recordVoice(){
 if(rec?.state==='recording'){rec.stop();return}
 let button=$('record'),player=$('play'),chunks=[],stream
